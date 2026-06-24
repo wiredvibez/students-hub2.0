@@ -13,7 +13,7 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
 } from "firebase/auth";
-import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
 import { getAppAuth, getAppDb, googleProvider } from "./firebase";
 import type { UserProfile } from "./types";
 
@@ -36,23 +36,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [needsDisplayName, setNeedsDisplayName] = useState(false);
 
   useEffect(() => {
+    let unsubscribeProfile: (() => void) | null = null;
+
     const unsub = onAuthStateChanged(getAppAuth(), async (firebaseUser) => {
+      unsubscribeProfile?.();
+      unsubscribeProfile = null;
       setUser(firebaseUser);
       if (firebaseUser) {
-        const profileDoc = await getDoc(doc(getAppDb(), "users", firebaseUser.uid));
-        if (profileDoc.exists()) {
-          setProfile(profileDoc.data() as UserProfile);
-          setNeedsDisplayName(false);
-        } else {
-          setNeedsDisplayName(true);
-        }
+        unsubscribeProfile = onSnapshot(doc(getAppDb(), "users", firebaseUser.uid), (profileDoc) => {
+          if (profileDoc.exists()) {
+            setProfile(profileDoc.data() as UserProfile);
+            setNeedsDisplayName(false);
+          } else {
+            setProfile(null);
+            setNeedsDisplayName(true);
+          }
+          setLoading(false);
+        });
       } else {
         setProfile(null);
         setNeedsDisplayName(false);
+        setLoading(false);
       }
-      setLoading(false);
     });
-    return () => unsub();
+    return () => {
+      unsubscribeProfile?.();
+      unsub();
+    };
   }, []);
 
   const signInWithGoogle = async () => {
@@ -83,6 +93,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       totalAnswered: 0,
       totalCorrect: 0,
       totalQuestionsAdded: 0,
+      currentStreak: 0,
+      bestStreak: 0,
     });
     const freshDoc = await getDoc(userDocRef);
     setProfile(freshDoc.data() as UserProfile);

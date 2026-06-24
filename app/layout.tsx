@@ -3,8 +3,9 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 
 export const metadata: Metadata = {
-  title: "התנהגות ארגונית מיקרו",
-  description: "לטחון שאלות להתנהגות ארגונית מיקרו",
+  title: "מאגר שאלות קורסים",
+  description: "אקו-סיסטם שאלות לקורסים באוניברסיטה",
+  manifest: "/manifest.json",
 };
 
 export default function RootLayout({
@@ -15,16 +16,6 @@ export default function RootLayout({
   return (
     <html lang="he" dir="rtl">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin=""
-        />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Secular+One&family=Heebo:wght@300;400;500;700;800;900&display=swap"
-          rel="stylesheet"
-        />
         <meta
           name="viewport"
           content="width=device-width, initial-scale=1, maximum-scale=1"

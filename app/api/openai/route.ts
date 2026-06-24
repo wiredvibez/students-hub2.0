@@ -3,13 +3,13 @@ import { verifyAuthHeader } from "@/lib/firebase-admin";
 
 const MAX_PROMPT_LENGTH = 30_000;
 
-const SYSTEM_PROMPT = `You are a question formatter for a university course called "התנהגות ארגונית מיקרו" (Micro Organizational Behavior).
+const SYSTEM_PROMPT = `You are a question formatter for a university course question bank.
 
 Your job is to take free-form text and extract/standardize ALL multiple-choice questions found in it into a JSON array.
 
 Rules:
 - Extract EVERY question you can identify from the text.
-- Each question must be in Hebrew.
+- Preserve the user's language. Questions and answers may be Hebrew or English.
 - CRITICAL: Preserve the EXACT number of options each question has. If a question has 5 options (א–ה), output 5 options. If it has 3, output 3. Do NOT add or remove options. Only when generating new questions from topics/concepts, default to 4.
 - One option must be correct (correctAnswerIndex is 0-based).
 - When the user provides existing questions with marked answers, keep ALL original options and their order. Set correctAnswerIndex to match the marked correct answer.
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { prompt } = await req.json();
+    const { prompt, courseContext } = await req.json();
 
     if (!prompt || typeof prompt !== "string") {
       return NextResponse.json(
@@ -67,6 +67,10 @@ export async function POST(req: Request) {
         model: "gpt-4o",
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "system",
+            content: `Course context: ${JSON.stringify(courseContext || {})}`,
+          },
           { role: "user", content: prompt },
         ],
         temperature: 0.3,

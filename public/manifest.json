@@ -1,0 +1,12 @@
+{
+  "name": "מאגר שאלות קורסים",
+  "short_name": "שאלות קורסים",
+  "description": "אקו-סיסטם שאלות לקורסים באוניברסיטה",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F0EB",
+  "theme_color": "#FF0000",
+  "dir": "rtl",
+  "lang": "he",
+  "icons": []
+}

@@ -3,38 +3,276 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper function to check if current user is admin
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // users/{uid}: authenticated user profile and global quiz stats.
+    // courses/{courseId}: public course instance with metadata, invite token,
+    //   aggregate stats, and soft-delete fields.
+    // courses/{courseId}/members/{uid}: course membership and per-course role.
+    // courses/{courseId}/questions/{questionId}: course-scoped multiple-choice
+    //   question, answer stats, moderation counts, and hidden state.
+    // courses/{courseId}/questions/{questionId}/reactions/{uid}: one heart or
+    //   flag reaction per user per question.
+    // users/{uid}/answers/{answerId}: append-only answer history owned by user.
+    //
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
     function isAdmin() {
-      return request.auth != null 
+      return isAuthenticated()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.admin == true;
     }
 
-    // Users collection
-    match /users/{userId} {
-      // Anyone authenticated can read all users (for leaderboard)
-      allow read: if request.auth != null;
-      // Users can only create/update their own profile
-      allow create, update: if request.auth != null && request.auth.uid == userId;
+    function coursePath(courseId) {
+      return /databases/$(database)/documents/courses/$(courseId);
+    }
 
-      // User's answers subcollection
+    function memberPath(courseId, uid) {
+      return /databases/$(database)/documents/courses/$(courseId)/members/$(uid);
+    }
+
+    function courseExists(courseId) {
+      return exists(coursePath(courseId));
+    }
+
+    function courseData(courseId) {
+      return get(coursePath(courseId)).data;
+    }
+
+    function isActiveCourse(courseId) {
+      return courseExists(courseId) && courseData(courseId).deletedAt == null;
+    }
+
+    function isCourseCreator(courseId) {
+      return isAuthenticated()
+        && courseExists(courseId)
+        && courseData(courseId).createdBy == request.auth.uid;
+    }
+
+    function isCourseMember(courseId) {
+      return isAuthenticated()
+        && exists(memberPath(courseId, request.auth.uid))
+        && get(memberPath(courseId, request.auth.uid)).data.unsubscribedAt == null;
+    }
+
+    function canCreateQuestions(courseId) {
+      return isCourseCreator(courseId)
+        || (
+          isCourseMember(courseId)
+          && get(memberPath(courseId, request.auth.uid)).data.canCreateQuestions == true
+        );
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function validString(field, min, max) {
+      return request.resource.data[field] is string
+        && request.resource.data[field].size() >= min
+        && request.resource.data[field].size() <= max;
+    }
+
+    function validCourse() {
+      return hasOnlyAllowedFields([
+          "name", "major", "university", "studyYear", "simulationQuestionCount",
+          "createdAt", "createdBy", "inviteToken", "searchTokens", "questionCount",
+          "answerCount", "subscriberCount", "totalCorrect", "deletedAt", "deletedBy"
+        ])
+        && validString("name", 2, 120)
+        && validString("major", 2, 80)
+        && validString("university", 2, 120)
+        && request.resource.data.studyYear is number
+        && request.resource.data.simulationQuestionCount is number
+        && request.resource.data.simulationQuestionCount >= 1
+        && request.resource.data.simulationQuestionCount <= 100
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.inviteToken is string
+        && request.resource.data.searchTokens is list
+        && request.resource.data.questionCount is number
+        && request.resource.data.answerCount is number
+        && request.resource.data.subscriberCount is number
+        && request.resource.data.totalCorrect is number;
+    }
+
+    function validQuestion(courseId) {
+      return hasOnlyAllowedFields([
+          "courseId", "question", "options", "correctAnswerIndex", "createdAt",
+          "createdBy", "timesAnswered", "correctCount", "heartCount", "flagCount",
+          "hiddenAt", "hiddenBy", "searchTokens"
+        ])
+        && request.resource.data.courseId == courseId
+        && validString("question", 3, 4000)
+        && request.resource.data.options is list
+        && request.resource.data.options.size() >= 2
+        && request.resource.data.options.size() <= 8
+        && request.resource.data.correctAnswerIndex is number
+        && request.resource.data.correctAnswerIndex >= 0
+        && request.resource.data.correctAnswerIndex < request.resource.data.options.size()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.timesAnswered is number
+        && request.resource.data.correctCount is number
+        && request.resource.data.heartCount is number
+        && request.resource.data.flagCount is number
+        && request.resource.data.searchTokens is list;
+    }
+
+    function validCourseAggregateUpdate(courseId) {
+      return (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["questionCount"])
+          && canCreateQuestions(courseId)
+          && request.resource.data.questionCount > resource.data.questionCount
+          && request.resource.data.questionCount <= resource.data.questionCount + 50
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["answerCount", "totalCorrect"])
+          && request.resource.data.answerCount == resource.data.answerCount + 1
+          && (
+            request.resource.data.totalCorrect == resource.data.totalCorrect
+            || request.resource.data.totalCorrect == resource.data.totalCorrect + 1
+          )
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["subscriberCount"])
+          && (
+            request.resource.data.subscriberCount == resource.data.subscriberCount + 1
+            || request.resource.data.subscriberCount == resource.data.subscriberCount - 1
+          )
+        );
+    }
+
+    function validQuestionStatsUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["timesAnswered", "correctCount"])
+        && request.resource.data.timesAnswered == resource.data.timesAnswered + 1
+        && (
+          request.resource.data.correctCount == resource.data.correctCount
+          || request.resource.data.correctCount == resource.data.correctCount + 1
+        );
+    }
+
+    function validQuestionReactionUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "heartCount", "flagCount", "hiddenAt", "hiddenBy"
+        ])
+        && request.resource.data.heartCount >= 0
+        && request.resource.data.flagCount >= 0
+        && request.resource.data.heartCount >= resource.data.heartCount - 1
+        && request.resource.data.heartCount <= resource.data.heartCount + 1
+        && request.resource.data.flagCount >= resource.data.flagCount - 1
+        && request.resource.data.flagCount <= resource.data.flagCount + 1
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(["hiddenAt", "hiddenBy"])
+          || (
+            request.resource.data.flagCount >= 3
+            && request.resource.data.hiddenBy == "auto-flags"
+          )
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isAuthenticated()
+        && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid;
+
       match /answers/{answerId} {
-        allow read, create: if request.auth != null && request.auth.uid == userId;
+        allow read: if isAuthenticated() && request.auth.uid == userId;
+        allow create: if isAuthenticated()
+          && request.auth.uid == userId
+          && request.resource.data.courseId is string
+          && request.resource.data.questionId is string
+          && request.resource.data.userAnswer is number
+          && request.resource.data.isCorrect is bool
+          && request.resource.data.mode in ["classic", "simulation"];
+        allow update, delete: if false;
       }
     }
 
-    // Questions collection
+    match /courses/{courseId} {
+      allow read: if isAuthenticated() && resource.data.deletedAt == null;
+      allow create: if isAuthenticated()
+        && validCourse()
+        && request.resource.data.questionCount == 0
+        && request.resource.data.answerCount == 0
+        && request.resource.data.subscriberCount == 1
+        && request.resource.data.totalCorrect == 0
+        && request.resource.data.deletedAt == null;
+      allow update: if isAuthenticated()
+        && (
+          (
+            isCourseCreator(courseId)
+            && request.resource.data.createdBy == resource.data.createdBy
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "inviteToken", "simulationQuestionCount", "deletedAt", "deletedBy"
+            ])
+          )
+          || validCourseAggregateUpdate(courseId)
+        );
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow read: if isAuthenticated() && (request.auth.uid == memberId || isCourseCreator(courseId));
+        allow create, update: if isAuthenticated()
+          && request.auth.uid == memberId
+          && isActiveCourse(courseId)
+          && request.resource.data.uid == memberId
+          && request.resource.data.courseId == courseId
+          && request.resource.data.role in ["creator", "contributor", "student"]
+          && (
+            request.resource.data.canCreateQuestions == false
+            || isCourseCreator(courseId)
+            || request.resource.data.inviteTokenUsed == courseData(courseId).inviteToken
+          );
+        allow delete: if false;
+      }
+
+      match /questions/{questionId} {
+        allow read: if isAuthenticated() && isActiveCourse(courseId);
+        allow create: if isAuthenticated()
+          && isActiveCourse(courseId)
+          && canCreateQuestions(courseId)
+          && validQuestion(courseId)
+          && request.resource.data.hiddenAt == null
+          && request.resource.data.hiddenBy == null;
+        allow update: if isAuthenticated()
+          && isActiveCourse(courseId)
+          && (
+            (
+              canCreateQuestions(courseId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["hiddenAt", "hiddenBy"])
+            )
+            || validQuestionStatsUpdate()
+            || validQuestionReactionUpdate()
+          );
+        allow delete: if false;
+
+        match /reactions/{userId} {
+          allow read: if isAuthenticated() && request.auth.uid == userId;
+          allow create, update: if isAuthenticated()
+            && request.auth.uid == userId
+            && request.resource.data.uid == userId
+            && request.resource.data.courseId == courseId
+            && request.resource.data.questionId == questionId
+            && request.resource.data.type in ["heart", "flag"];
+          allow delete: if isAuthenticated() && request.auth.uid == userId;
+        }
+      }
+    }
+
     match /questions/{questionId} {
-      // Anyone authenticated can read questions
-      allow read: if request.auth != null;
-      // Anyone authenticated can create questions
-      allow create: if request.auth != null;
-      // Anyone authenticated can update only ratings, avgRating, and timesAnswered
-      allow update: if request.auth != null
+      allow read, create, delete: if false;
+      allow update: if isAuthenticated()
         && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(["ratings", "avgRating", "timesAnswered"]);
-      // Only admins can delete questions
-      allow delete: if isAdmin();
     }
   }
 }

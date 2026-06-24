@@ -31,16 +31,16 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
         >
           <div>
             <h1 className="font-display text-4xl md:text-5xl leading-tight mb-3">
-              התנהגות ארגונית
+              מאגר שאלות
             </h1>
             <h2 className="font-display text-3xl md:text-4xl text-brutal-red">
-              מיקרו
+              קורסים
             </h2>
           </div>
 
           <div className="brutal-card p-6 max-w-xs mx-auto">
             <p className="text-sm text-brutal-grey mb-4">
-              התחברו כדי להתחיל לטחון שאלות
+              התחברו כדי להיכנס לגלריה, לענות וליצור שאלות
             </p>
             <button
               onClick={signInWithGoogle}
